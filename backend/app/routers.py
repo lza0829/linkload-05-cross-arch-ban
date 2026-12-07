@@ -42,6 +42,21 @@ def 归并符号():
     return service.归并符号()
 
 
+@api.get("/异架构证")
+def 异架构证(批号: str | None = None, 证号: str | None = None):
+    return service.核异架构证(批号, 证号)
+
+
+@api.post("/异架构证半写")
+def 异架构证半写():
+    return service.异架构证半写()
+
+
+@api.get("/架构钉")
+def 架构钉():
+    return service.架构钉()
+
+
 @api.post("/写重定位")
 def 写重定位():
     return service.写重定位()

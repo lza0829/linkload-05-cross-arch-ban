@@ -109,6 +109,13 @@ body {
 .stat b { display: block; font-size: 1.25rem; color: var(--copper); }
 .stat span { color: var(--mute); font-size: 0.78rem; }
 
+.lamp b { font-family: var(--font-display); }
+.lamp-ok { border-color: #9fc3ac; background: #e5f0e9; }
+.lamp-ok b { color: var(--ok); }
+.lamp-bad { border-color: #d2a39a; background: #f7e6e2; }
+.lamp-bad b { color: var(--danger); }
+.lamp-idle b { color: var(--mute); }
+
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.8rem; }
 button.act {
   border: 1px solid #c7b1a4;

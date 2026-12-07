@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
 from app.db import connect, data_dir
+from app.modules.跨架构禁并 import xarch_ban_gate
 
 
 DDL = """
@@ -33,6 +35,7 @@ def 初始化库() -> None:
     data_dir().mkdir(parents=True, exist_ok=True)
     con = connect()
     con.executescript(DDL)
+    con.executescript(xarch_ban_gate.DDL)
     if not con.execute("SELECT 1 FROM 元 WHERE 键='序号'").fetchone():
         con.execute("INSERT INTO 元(键,值) VALUES('序号','0')")
     if not con.execute("SELECT 1 FROM 元 WHERE 键='半截脏'").fetchone():
@@ -45,6 +48,11 @@ def 初始化库() -> None:
         raw = pref.read_text(encoding="utf-8")
     else:
         raw = '[{"件名":"boot.o","架构文":"amd64","符号":["_start","init"]}]'
+    # 异构工程袋单放：xarch_ban/xarch_leak 两件异架构，seed 可注入。
+    bag = fx / "异构工程袋.json"
+    if bag.exists():
+        packs = json.loads(raw) + json.loads(bag.read_text(encoding="utf-8"))
+        raw = json.dumps(packs, ensure_ascii=False)
     con.execute(
         "INSERT INTO 元(键,值) VALUES('预置件',?) ON CONFLICT(键) DO UPDATE SET 值=excluded.值",
         (raw,),

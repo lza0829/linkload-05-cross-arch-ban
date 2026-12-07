@@ -1,0 +1,4 @@
+[
+  {"件名": "xarch_ban", "架构文": "amd64", "符号": ["_xstart", "xinit"]},
+  {"件名": "xarch_leak", "架构文": "arm64", "符号": ["xputs", "xlen"]}
+]

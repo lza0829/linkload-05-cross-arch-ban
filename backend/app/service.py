@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 from app.db import connect, rows
+from app.modules.跨架构禁并 import xarch_ban_gate
 
 
 def _next(con, prefix: str) -> str:
@@ -40,6 +41,8 @@ def 列表(名: str) -> list[dict]:
         "映像本": "映像本",
         "段映轨": "段映轨",
         "装载谱": "装载谱",
+        "归并批": "归并批",
+        "异架构证": "异架构证",
     }.get(名)
     if not table:
         return []
@@ -50,21 +53,27 @@ def 列表(名: str) -> list[dict]:
 
 
 def 链核位() -> dict:
-    g = 链况览()
-    半截 = g["半截脏"]
-    齐 = (not 半截) and g["件入"] > 0 and g["符定"] > 0 and g["像落"] > 0
+    con = connect()
+    半截 = con.execute("SELECT 值 FROM 元 WHERE 键='半截脏'").fetchone()["值"] == "1"
+    件入 = con.execute("SELECT COUNT(*) c FROM 目标匣 WHERE 态 IN ('入','并')").fetchone()["c"]
+    符定 = con.execute("SELECT COUNT(*) c FROM 符号簿 WHERE 态='定'").fetchone()["c"]
+    像落 = con.execute("SELECT COUNT(*) c FROM 映像本 WHERE 态='落'").fetchone()["c"]
+    齐 = (not 半截) and 件入 > 0 and 符定 > 0 and 像落 > 0
+    闸 = xarch_ban_gate.闸链核(con)
+    con.close()
     return {
         "核对位": "通过" if 齐 else "未齐",
-        "件入": g["件入"],
-        "符定": g["符定"],
-        "像落": g["像落"],
+        "件入": 件入,
+        "符定": 符定,
+        "像落": 像落,
         "半截脏": 半截,
+        **闸,
     }
 
 
 def 链面清匣() -> dict:
     con = connect()
-    for t in ("目标匣", "符号簿", "重定位笺", "映像本", "段映轨", "装载谱"):
+    for t in ("目标匣", "符号簿", "重定位笺", "映像本", "段映轨", "装载谱", *xarch_ban_gate.闸表):
         con.execute(f"DELETE FROM {t}")
     con.execute("UPDATE 元 SET 值='0' WHERE 键='半截脏'")
     con.execute("UPDATE 元 SET 值='0' WHERE 键='序号'")
@@ -107,36 +116,84 @@ def 纳入目标件(件名: str = "boot.o") -> dict:
 
 
 def 归并符号() -> dict:
+    """归并一批待并件：同批架构必须一致（异架构拒并闸）。
+
+    归并与异架构证同窗失败闭：拒批行与证行同事务原子落；任一步异常全回滚。
+    """
     con = connect()
-    if con.execute("SELECT 值 FROM 元 WHERE 键='半截脏'").fetchone()["值"] == "1":
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        if con.execute("SELECT 值 FROM 元 WHERE 键='半截脏'").fetchone()["值"] == "1":
+            con.rollback()
+            return {"ok": False, "错码": "半截脏"}
+        件列 = rows(con, "SELECT * FROM 目标匣 WHERE 态='入' ORDER BY 件号")
+        if not 件列:
+            con.rollback()
+            return {"ok": False, "错码": "无入件"}
+        批号 = _next(con, xarch_ban_gate.批前缀)
+        裁 = xarch_ban_gate.闸归并(con, 批号, 件列, lambda 前缀: _next(con, 前缀))
+        if not 裁["放行"]:
+            con.commit()
+            裁.pop("放行")
+            return {"ok": False, "批号": 批号, **裁}
+        row = con.execute("SELECT 值 FROM 元 WHERE 键='待并符'").fetchone()
+        stash = json.loads(row["值"]) if row else {}
+        added = []
+        for obj in 件列:
+            for name in stash.get(obj["件号"], ["_start"]):
+                if con.execute("SELECT 1 FROM 符号簿 WHERE 符号=?", (name,)).fetchone():
+                    continue
+                addr = _next_addr(con)
+                con.execute(
+                    "INSERT INTO 符号簿(符号,名文,件号,址值,态) VALUES(?,?,?,?,?)",
+                    (name, name, obj["件号"], addr, "定"),
+                )
+                added.append(name)
+                笺号 = _next(con, "笺")
+                con.execute(
+                    "INSERT INTO 重定位笺(笺号,符号,偏移,态) VALUES(?,?,?,?)",
+                    (笺号, name, "0x10", "待"),
+                )
+            con.execute("UPDATE 目标匣 SET 态='并' WHERE 件号=?", (obj["件号"],))
+        con.commit()
+        return {
+            "ok": True,
+            "批号": 批号,
+            "架构文": 裁["架构文"],
+            "归并数": len(added),
+            "符号": added,
+            "件号列": [o["件号"] for o in 件列],
+        }
+    except Exception:
+        con.rollback()
+        raise
+    finally:
         con.close()
-        return {"ok": False, "错码": "半截脏"}
-    obj = con.execute("SELECT * FROM 目标匣 WHERE 态='入' ORDER BY 件号 LIMIT 1").fetchone()
-    if not obj:
-        con.close()
-        return {"ok": False, "错码": "无入件"}
-    row = con.execute("SELECT 值 FROM 元 WHERE 键='待并符'").fetchone()
-    stash = json.loads(row["值"]) if row else {}
-    syms = stash.get(obj["件号"], ["_start"])
-    added = []
-    for name in syms:
-        if con.execute("SELECT 1 FROM 符号簿 WHERE 符号=?", (name,)).fetchone():
-            continue
-        addr = _next_addr(con)
-        con.execute(
-            "INSERT INTO 符号簿(符号,名文,件号,址值,态) VALUES(?,?,?,?,?)",
-            (name, name, obj["件号"], addr, "定"),
-        )
-        added.append(name)
-        笺号 = _next(con, "笺")
-        con.execute(
-            "INSERT INTO 重定位笺(笺号,符号,偏移,态) VALUES(?,?,?,?)",
-            (笺号, name, "0x10", "待"),
-        )
-    con.execute("UPDATE 目标匣 SET 态='并' WHERE 件号=?", (obj["件号"],))
+
+
+def 核异架构证(批号: str | None = None, 证号: str | None = None) -> dict:
+    """读/核异架构证：只认全证，半证回空；批号证号给了就必须对上。"""
+    con = connect()
+    证 = xarch_ban_gate.核异架构证(con, 批号=批号, 证号=证号)
+    con.close()
+    return {"ok": True, "异架构证有无": 证 is not None, "证": 证}
+
+
+def 异架构证半写() -> dict:
+    """混沌钩：拉起证半写；此后核证回空，禁假跨并。"""
+    con = connect()
+    r = xarch_ban_gate.证半写(con)
     con.commit()
     con.close()
-    return {"ok": True, "件号": obj["件号"], "归并数": len(added), "符号": added}
+    return r
+
+
+def 架构钉() -> dict:
+    """导出架构钉：权威轴=目标匣架构列。"""
+    con = connect()
+    r = xarch_ban_gate.架构钉(con)
+    con.close()
+    return r
 
 
 def 写重定位() -> dict:
